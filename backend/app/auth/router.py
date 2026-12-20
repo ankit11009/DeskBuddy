@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import service, verification
 from app.auth.dependencies import current_user
-from app.auth.mailer import CodeSender
+from app.auth.mailer import CodeSender, delivery_mode
 from app.auth.schemas import AccessToken, Credentials, Registration, VerifyEmail
 from app.db.models import User
 from app.db.session import get_db
@@ -52,10 +52,14 @@ async def register(data: Registration, db: Database) -> None:
 
 
 @router.post("/verification/resend", status_code=202)
-async def resend(request: Request, user: Owner, db: Database, sender: Sender) -> None:
+async def resend(
+    request: Request, user: Owner, db: Database, sender: Sender
+) -> dict[str, str]:
     user_id = user.id
     await db.rollback()
-    await verification.resend(db, user_id, request.app.state.settings, sender)
+    settings = request.app.state.settings
+    await verification.resend(db, user_id, settings, sender)
+    return {"delivery": delivery_mode(settings, sender)}
 
 
 @router.post("/verification/confirm", status_code=204)

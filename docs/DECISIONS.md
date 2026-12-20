@@ -119,3 +119,7 @@ Temporarily supersedes ADR 028. Registration creates an account immediately, and
 ## ADR 030 — Adopt the DeskBuddy name and preserve persisted identifiers
 
 Use DeskBuddy for the product, assistant, verification emails, API title, and package names. The existing PostgreSQL database and checkpoint schema retain their identifiers so DeskBuddy can read saved data. Keep the existing browser coordination keys and OAuth cookie names so tabs and active OAuth callbacks continue to work across the upgrade. Retain the prefixes used to verify saved email codes and memory fingerprints, and the Google action markers that identify already-dispatched operations. Compose accepts `DESKBUDDY_CONTAINER_DATABASE_URL` and honors the previous override as a fallback.
+
+## ADR 031 — Select a single email verification transport
+
+Keep SMTP as the default for existing relays and local Mailpit. Explicitly select Resend over HTTPS for hosts without outbound SMTP. The transport receives only the authenticated account's address and code. A missing configuration disables sending. Rejected or ambiguous deliveries never fall back to another transport. Both verification endpoints and account ownership checks stay independent of Google OAuth.

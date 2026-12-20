@@ -210,7 +210,7 @@ export async function register(email: string, password: string, full_name: strin
   if (!response.ok) throw apiFailure(response.status, await response.text());
 }
 
-export function resendVerification(): Promise<void> {
+export function resendVerification(): Promise<{ delivery: "email" | "local_inbox" }> {
   return authRequest("/auth/verification/resend", { method: "POST", signal: AbortSignal.timeout(35_000) });
 }
 

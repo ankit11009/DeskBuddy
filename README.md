@@ -50,7 +50,29 @@ M6 provides the authenticated product workspace, including the overview, AI Work
 
 ## Send verification codes with Resend
 
-DeskBuddy uses [Resend SMTP](https://resend.com/docs/send-with-smtp) for Integrations verification codes. In `backend/.env`, set `SMTP_HOST=smtp.resend.com`, `SMTP_PORT=465`, `SMTP_SECURITY=ssl`, and `SMTP_USERNAME=resend`. Set `SMTP_PASSWORD` to a [Resend sending API key](https://resend.com/api-keys) and `SMTP_FROM_EMAIL` to an address on a [verified domain](https://resend.com/domains). Restart the API after saving. The Send code button becomes available when both values are configured.
+The API sends codes only when a signed-in user clicks **Integrations → Send code**. Registration alone sends no email. The recipient is the signed-in DeskBuddy email. Connecting Google is a later step.
+
+### Private demo without a sending domain
+
+Edit the existing entries in `backend/.env` or the API host's secret settings. Use a real sending key in place of the placeholder and keep it out of Git and frontend settings.
+
+```dotenv
+EMAIL_PROVIDER=resend
+RESEND_API_KEY=replace_with_your_sending_key
+EMAIL_FROM=onboarding@resend.dev
+```
+
+Use the **exact email address associated with the Resend account** as the DeskBuddy login. [Resend limits its test sender to that recipient](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain). Never forward other users' codes to a test account. To open access to other users, [verify your sending domain](https://resend.com/domains) and change `EMAIL_FROM` to an address on it.
+
+Restart the backend from `backend/` with `uv run --locked uvicorn app.main:app --reload`. For the optional local container setup, run `docker compose -f infra/compose.yaml --profile ingestion up -d --build --force-recreate api` from the repository root instead. Rebuild/restart the frontend for UI changes. Refresh Integrations and click **Send code**.
+
+- **Email delivery is off** means the running server lacks a configured sender. Check environment overrides and the selected provider. The HTTPS provider requires both API fields and never falls back to SMTP or Mailpit.
+- **Provider refused** means Resend returned 401 or 403. Check [API logs](https://resend.com/logs), the key permissions, sender and recipient without sharing codes or credentials.
+- **Check your email** means the provider accepted the request. Check [delivery status](https://resend.com/emails) and spam. The latest code is valid for ten minutes. Failed sends may count toward the one-minute cooldown and five requests per hour.
+
+### Existing SMTP configurations
+
+`EMAIL_PROVIDER=smtp` is the default for existing installations. For [Resend SMTP](https://resend.com/docs/send-with-smtp), use `SMTP_HOST=smtp.resend.com`, `SMTP_PORT=465`, `SMTP_SECURITY=ssl`, `SMTP_USERNAME=resend`, `SMTP_PASSWORD` with the sending key and `SMTP_FROM_EMAIL` with your verified sender. The HTTPS API uses a separate key setting and sends to a fixed Resend endpoint. Configure only the selected transport's credentials.
 
 ## Verify a local email address
 
@@ -63,6 +85,7 @@ docker compose -f infra/compose.yaml --profile local-mail up -d mailpit
 In `backend/.env`, set the following values, apply migrations, and restart the API.
 
 ```dotenv
+EMAIL_PROVIDER=smtp
 SMTP_HOST=127.0.0.1
 SMTP_PORT=1025
 SMTP_SECURITY=plain

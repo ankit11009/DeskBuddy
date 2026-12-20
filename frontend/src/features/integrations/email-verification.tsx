@@ -7,7 +7,8 @@ import { ApiError, confirmVerification, resendVerification } from "@/lib/api";
 import type { EmailVerification } from "@/lib/queries";
 
 const messages: Record<string, string> = {
-  email_delivery_unavailable: "Email delivery is unavailable. The server needs an SMTP relay.",
+  email_delivery_unavailable: "Email delivery is unavailable. Check the server settings and refresh.",
+  email_delivery_rejected: "The email provider refused the request. Check the sending key, sender and test recipient.",
   email_delivery_failed: "Delivery could not be confirmed. Check for the code or request another one after a minute.",
   verification_rate_limited: "Wait before requesting another code. You can still enter the latest one.",
   verification_code_invalid: "That code didn’t match. Check the latest message and try again.",
@@ -15,8 +16,8 @@ const messages: Record<string, string> = {
   verification_attempts_exhausted: "This code reached its attempt limit. Request a new one.",
 };
 
-export function IntegrationEmailVerification({ status, onVerified }: {
-  status: EmailVerification; onVerified: () => void;
+export function IntegrationEmailVerification({ status, onVerified, refresh }: {
+  status: EmailVerification; onVerified: () => void; refresh: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -28,11 +29,15 @@ export function IntegrationEmailVerification({ status, onVerified }: {
     lock.current = true;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await operation();
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "email_already_verified") onVerified();
-      else setError(cause instanceof ApiError ? messages[cause.code ?? ""] ?? fallback : fallback);
+      else {
+        setError(cause instanceof ApiError ? messages[cause.code ?? ""] ?? fallback : fallback);
+        if (cause instanceof ApiError && cause.code === "email_delivery_unavailable") refresh();
+      }
     } finally {
       setBusy(false);
       lock.current = false;
@@ -55,7 +60,10 @@ export function IntegrationEmailVerification({ status, onVerified }: {
       This development server delivers codes to the <a className="font-medium text-accent underline" href="http://localhost:8025"
         target="_blank" rel="noreferrer">local test inbox</a>.
     </p>}
-    {status.delivery === "unavailable" && <p className="mt-2 text-sm text-muted">Email delivery requires server configuration. You can enter a code you already received.</p>}
+    {status.delivery === "unavailable" && <div className="mt-2 text-sm text-muted">
+      <p>Email delivery is off. You can still enter a code you already received.</p>
+      <button type="button" className="mt-1 text-accent underline" onClick={refresh}>Check delivery again</button>
+    </div>}
     <form className="mt-4 grid gap-3 max-w-sm" onSubmit={confirm} aria-busy={busy}>
       <label className="field-label">Verification code
         <input className="field" name="code" inputMode="numeric" autoComplete="one-time-code"
@@ -65,10 +73,12 @@ export function IntegrationEmailVerification({ status, onVerified }: {
       {error && <Problem>{error}</Problem>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" disabled={busy || status.delivery === "unavailable"} onClick={() => {
-          setNotice("");
           void perform(async () => {
-            await resendVerification();
-            setNotice(status.delivery === "local_inbox" ? "Code sent to the local test inbox." : "Code sent to your email.");
+            const result = await resendVerification();
+            // A previous API release returned null for accepted requests.
+            const delivery = result?.delivery ?? status.delivery;
+            setNotice(delivery === "local_inbox" ? "Code sent to the local test inbox." : "Check your email for the code.");
+            if (delivery !== status.delivery) refresh();
           }, "Could not send a verification code.");
         }}>Send code</Button>
         <Button disabled={busy}>Verify email</Button>

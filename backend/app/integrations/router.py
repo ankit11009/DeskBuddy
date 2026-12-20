@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import current_user
+from app.auth.mailer import delivery_mode
 from app.core.request_body import json_body, read_input
 from app.db.models import User
 from app.db.session import get_db
@@ -31,9 +32,7 @@ def oauth(request: Request) -> OAuth:
 async def list_integrations(user: Owner, db: Database, request: Request) -> dict[str, object]:
     rows = await db.scalars(select(Integration).where(Integration.user_id == user.id))
     settings = request.app.state.settings
-    delivery = "unavailable"
-    if request.app.state.email_sender is not None:
-        delivery = "local_inbox" if settings.smtp_security == "plain" else "email"
+    delivery = delivery_mode(settings, request.app.state.email_sender)
     return {
         "email_verification": {
             "email": user.email,
