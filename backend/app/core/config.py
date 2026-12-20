@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     jwt_secret: str = Field(default="", min_length=32)
     access_token_minutes: int = Field(default=15, ge=1, le=60)
     refresh_token_days: int = Field(default=7, ge=1, le=30)
+    email_provider: Literal["smtp", "resend"] = "smtp"
+    resend_api_key: SecretStr | None = None
+    email_from: EmailStr | None = None
     smtp_host: str = ""
     smtp_port: int = Field(default=587, ge=1, le=65535)
     smtp_security: Literal["starttls", "ssl", "plain"] = "starttls"
@@ -107,7 +110,7 @@ class Settings(BaseSettings):
     calendar_max_event_hours: int = Field(default=8, ge=1, le=24)
     external_llm_google_data_enabled: bool = False
 
-    @field_validator("smtp_from_email", mode="before")
+    @field_validator("smtp_from_email", "email_from", mode="before")
     @classmethod
     def empty_sender(cls, value: object) -> object:
         return None if value == "" else value
@@ -124,21 +127,8 @@ class Settings(BaseSettings):
             raise ValueError("External content tracing is unavailable")
         if self.external_llm_google_data_enabled:
             raise ValueError("Google data cannot be sent to external models")
-        # Allow local startup while the operator provisions the Resend sender and key.
-        if self.smtp_host == "smtp.resend.com":
-            if self.smtp_username != "resend":
-                raise ValueError("Resend requires SMTP_USERNAME=resend")
-        else:
-            if bool(self.smtp_host) != bool(self.smtp_from_email):
-                raise ValueError("SMTP_HOST and SMTP_FROM_EMAIL must be configured together")
-            if bool(self.smtp_username) != bool(self.smtp_password):
-                raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
-        if (
-            self.smtp_host
-            and self.smtp_security == "plain"
-            and (self.smtp_host not in {"localhost", "127.0.0.1", "::1"} or self.smtp_username)
-        ):
-            raise ValueError("Plain SMTP is limited to unauthenticated loopback development")
+        if self.email_provider == "smtp":
+            self.validate_smtp()
         if self.google_integration_enabled:
             if (
                 not self.google_client_id
@@ -179,6 +169,23 @@ class Settings(BaseSettings):
         if self.google_external_writes_enabled and not self.google_integration_enabled:
             raise ValueError("Enable Google integration before enabling writes")
         return self
+
+    def validate_smtp(self) -> None:
+        # Allow local startup while the operator provisions the Resend sender and key.
+        if self.smtp_host == "smtp.resend.com":
+            if self.smtp_username != "resend":
+                raise ValueError("Resend requires SMTP_USERNAME=resend")
+        else:
+            if bool(self.smtp_host) != bool(self.smtp_from_email):
+                raise ValueError("SMTP_HOST and SMTP_FROM_EMAIL must be configured together")
+            if bool(self.smtp_username) != bool(self.smtp_password):
+                raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
+        if (
+            self.smtp_host
+            and self.smtp_security == "plain"
+            and (self.smtp_host not in {"localhost", "127.0.0.1", "::1"} or self.smtp_username)
+        ):
+            raise ValueError("Plain SMTP is limited to unauthenticated loopback development")
 
     @field_validator("cookie_samesite")
     @classmethod

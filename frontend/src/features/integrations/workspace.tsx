@@ -114,7 +114,11 @@ export function IntegrationsWorkspace() {
       {showCallback && outcome === "connected" && active && <p className="panel p-3" role="status">Google account connected. Review its granted permissions below.</p>}
       {notice && <p className="panel p-3" role="status">{notice}</p>}
       {error && !confirm && <Problem>{error}</Problem>}
-      {!verified && <IntegrationEmailVerification status={data.email_verification} onVerified={markVerified} />}
+      {!verified && <IntegrationEmailVerification
+        key={JSON.stringify([data.email_verification.email, data.email_verification.delivery])}
+        status={data.email_verification} onVerified={markVerified}
+        refresh={() => void query.refetch()}
+      />}
       {!data.enabled && <section className="panel integration-notice">
         <span className="tile-icon"><Plug size={18} aria-hidden /></span>
         <div><h2 className="font-semibold">Google configuration required</h2>

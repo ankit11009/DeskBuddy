@@ -94,3 +94,21 @@ test("a different account returned by refresh cannot replay the previous account
   assert.deepEqual(await authRequest("/users/me"), { account: "other" });
   unsubscribe();
 });
+
+test("verification uses the server delivery destination and surfaces provider failures", async (t) => {
+  const { login, resendVerification } = await import("../src/lib/api.ts?verification");
+  let accepted = true;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith("/auth/login")) return response({ access_token: old });
+    assert.ok(url.endsWith("/auth/verification/resend"));
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers.get("Authorization"), `Bearer ${old}`);
+    assert.equal(options.body, undefined);
+    if (accepted) return response({ delivery: "email" }, 202);
+    return response({ error: { code: "email_delivery_rejected" } }, 503);
+  });
+  await login("owner@example.com", "test-password");
+  assert.deepEqual(await resendVerification(), { delivery: "email" });
+  accepted = false;
+  await assert.rejects(resendVerification(), { status: 503, code: "email_delivery_rejected" });
+});

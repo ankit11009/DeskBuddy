@@ -10,7 +10,7 @@ from app.api.overview import router as overview_router
 from app.api.v1 import router
 from app.approvals.router import router as approval_router
 from app.approvals.service import Workflows
-from app.auth.mailer import CodeSender, smtp_sender
+from app.auth.mailer import CodeSender, verification_sender
 from app.auth.router import router as auth_router
 from app.conversations.router import router as conversations_router
 from app.core.config import Settings, get_settings
@@ -89,7 +89,7 @@ def create_app(
 
     app = FastAPI(title="DeskBuddy API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
-    app.state.email_sender = email_sender or smtp_sender(settings)
+    app.state.email_sender = email_sender or verification_sender(settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

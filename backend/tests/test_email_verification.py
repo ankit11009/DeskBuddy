@@ -30,6 +30,7 @@ class MailSession:
 @pytest.fixture
 async def mail_session(database_url: str) -> AsyncIterator[MailSession]:
     settings = Settings(
+        _env_file=None,
         database_url=database_url,
         google_integration_enabled=True,
         google_client_id="synthetic-client",
@@ -91,9 +92,9 @@ async def test_signup_and_session_work_without_otp_and_google_connect_requires_i
     blocked = await fixture.api.post(connect, headers=headers, json=capabilities)
     assert blocked.json()["error"]["code"] == "email_verification_required"
     assert (await fixture.api.post(AUTH + "/verification/resend")).status_code == 401
-    assert (
-        await fixture.api.post(AUTH + "/verification/resend", headers=headers)
-    ).status_code == 202
+    sent = await fixture.api.post(AUTH + "/verification/resend", headers=headers)
+    assert sent.status_code == 202
+    assert sent.json() == {"delivery": "email"}
     payload = {"code": fixture.codes[0]}
     assert (await fixture.api.post(AUTH + "/verification/confirm", json=payload)).status_code == 401
     async with fixture.db() as db:
