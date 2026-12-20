@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
+    environment:
+      POSTGRES_DB: nexus
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD: nexus
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    profiles: ["local-mail"]
+    environment:
+      MP_MAX_MESSAGES: "100"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
+  api:
+    profiles: ["ingestion"]
+    build:
+      context: ../backend
+      target: api
+    env_file:
+      - path: ../backend/.env
+        required: false
+    environment:
+      DATABASE_URL: ${DESKBUDDY_CONTAINER_DATABASE_URL:-${NEXUS_CONTAINER_DATABASE_URL:-postgresql+psycopg://nexus:nexus@postgres:5432/nexus}}
+      DOCUMENT_STORAGE_PATH: /data/documents
+      HF_HOME: /data/model-cache
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - document_files:/data/documents
+      - embedding_cache:/data/model-cache
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  worker:
+    profiles: ["ingestion"]
+    build:
+      context: ../backend
+      target: worker
+    env_file:
+      - path: ../backend/.env
+        required: false
+    environment:
+      DATABASE_URL: ${DESKBUDDY_CONTAINER_DATABASE_URL:-${NEXUS_CONTAINER_DATABASE_URL:-postgresql+psycopg://nexus:nexus@postgres:5432/nexus}}
+      DOCUMENT_STORAGE_PATH: /data/documents
+      HF_HOME: /data/model-cache
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - document_files:/data/documents
+      - embedding_cache:/data/model-cache
+    stop_grace_period: 2m
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  document_files:
+  embedding_cache:
