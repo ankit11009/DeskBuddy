@@ -22,13 +22,16 @@ def route(state: AgentState) -> Literal["tools", "finalize"]:
 
 def initial_route(
     state: AgentState, runtime: Runtime[AgentContext]
-) -> Literal["context", "google_prepare"]:
+) -> Literal["context", "google_prepare", "confirmed_action"]:
+    if runtime.context.input.action_only:
+        return "confirmed_action"
     return "google_prepare" if runtime.context.run.mode == "google" else "context"
 
 
 def build() -> StateGraph[AgentState, AgentContext, AgentState, AgentState]:
     graph = StateGraph(AgentState, context_schema=AgentContext)
     graph.add_node("initialize", workflow.initialize)
+    graph.add_node("confirmed_action", workflow.confirmed_action)
     graph.add_node("context", workflow.load_context)
     graph.add_node("model", workflow.model_decision)
     graph.add_node("tools", workflow.execute_tools)
@@ -39,6 +42,7 @@ def build() -> StateGraph[AgentState, AgentContext, AgentState, AgentState]:
     graph.add_node("google_execute", google.execute)
     graph.add_edge(START, "initialize")
     graph.add_conditional_edges("initialize", initial_route)
+    graph.add_edge("confirmed_action", "finalize")
     graph.add_edge("context", "model")
     graph.add_conditional_edges("model", route)
     graph.add_edge("tools", "model")

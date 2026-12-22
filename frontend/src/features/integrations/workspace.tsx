@@ -152,6 +152,15 @@ export function IntegrationsWorkspace() {
           </section>;
         })}
       </div>
+      {data.enabled && data.writes_enabled && (!active || !connection?.capabilities.includes("calendar_availability")
+        || !connection.capabilities.includes("calendar_write")) && <section className="panel space-y-2 p-4">
+        <h2 className="font-semibold">Calendar scheduling</h2>
+        <p className="text-sm text-muted">Grant Check availability and Create approved events.
+          DeskBuddy asks for approval before adding each event.</p>
+        <Button disabled={busy || !verified} onClick={() => void connect(["calendar_availability", "calendar_write"])}>
+          Enable Calendar scheduling
+        </Button>
+      </section>}
       {data.enabled && <section className="panel">
         <div className="section-head"><h2>Google permissions</h2></div>
         <form className="form-stack p-4" onSubmit={(event) => { event.preventDefault(); void connect(selection); }}>

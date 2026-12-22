@@ -66,7 +66,9 @@ async def connect(
     await db.rollback()
     data = await read_input(request, Connect, 100)
     service = oauth(request)
-    url, browser = await service.start(user_id, data.capabilities, request.state.request_id)
+    url, browser = await service.start(
+        user_id, data.capabilities, request.state.request_id, request.headers.get("origin")
+    )
     settings = service.credentials.settings
     name, path = oauth_cookie(settings.cookie_secure)
     response.set_cookie(
@@ -97,7 +99,7 @@ async def callback(
             len(request.query_params.getlist(key)) > 1 for key in ("state", "code", "error")
         ) or (error is not None and code is not None):
             raise ChatError("google_oauth_state_invalid", 400)
-        await service.callback(
+        origin, outcome = await service.callback(
             state,
             request.cookies.get(cookie, ""),
             str(request.url.replace(query="")),
@@ -105,11 +107,11 @@ async def callback(
             error is not None,
             request.state.request_id,
         )
-        outcome = "connected"
     except ChatError as exc:
+        origin = settings.google_return_origin
         outcome = exc.code
     response = RedirectResponse(
-        f"{service.credentials.settings.google_return_origin}/integrations?google={outcome}",
+        f"{origin}/integrations?google={outcome}",
         status_code=303,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )

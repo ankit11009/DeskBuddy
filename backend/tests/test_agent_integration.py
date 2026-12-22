@@ -50,6 +50,68 @@ def approved(title: str) -> dict:
     return {"tool": "create_task", "arguments": {"title": title}}
 
 
+async def test_reviewed_action_runs_once_without_model_or_later_disclosure(agent: Fixture):
+    model = Script(Decision("Read-only reply"))
+    agent.application.state.chat.agent_model = model
+    agent.provider.external = True
+    payload = agent.payload(
+        mode="agent",
+        action_only=True,
+        agent_action={
+            "tool": "create_task",
+            "arguments": {"title": "Reviewed title", "due_at": "2030-01-01T09:00:00+05:30"},
+        },
+        message="Private local instructions",
+    )
+    response = events(await agent.api.post(agent.path(), json=payload, headers=agent.headers))
+    assert response[-1][0] == "done" and "Task created" in response[-1][1]["content"]
+    assert [name for name, _ in response].count("tool_result") == 1
+    assert not model.messages and (await agent.run()).provider == "agent_local"
+    duplicate = await agent.api.post(agent.path(), json=payload, headers=agent.headers)
+    assert duplicate.status_code == 409
+    tasks = (await agent.api.get(PREFIX + "/tasks", headers=agent.headers)).json()
+    assert len(tasks) == 1 and tasks[0]["title"] == "Reviewed title"
+    assert datetime.fromisoformat(tasks[0]["due_at"]) == datetime(2030, 1, 1, 3, 30, tzinfo=UTC)
+    followup = agent.payload(mode="agent", message="yes", consent_to_external_provider=True)
+    await agent.api.post(agent.path(), json=followup, headers=agent.headers)
+    assert len(model.messages) == 1 and "Private local" not in str(model.messages)
+
+
+async def test_action_only_requires_explicit_scoped_action(agent: Fixture):
+    for extra in ({}, {"use_memory": True, "agent_action": approved("No")}, {"action_only": "yes"}):
+        payload = agent.payload(mode="agent", message="yes", **{"action_only": True, **extra})
+        response = await agent.api.post(agent.path(), json=payload, headers=agent.headers)
+        assert response.status_code == 422
+    other = await agent.api.post(
+        PREFIX + "/tasks", headers=agent.other_headers, json={"title": "Private"}
+    )
+    path = f"{PREFIX}/tasks/{other.json()['id']}"
+    change = {"tool": "update_task", "arguments": {"task_id": other.json()["id"], "status": "done"}}
+    payload = agent.payload(mode="agent", action_only=True, agent_action=change)
+    result = events(await agent.api.post(agent.path(), json=payload, headers=agent.headers))
+    assert "Check the task ID" in result[-1][1]["content"]
+    assert (await agent.api.get(path, headers=agent.other_headers)).json()["status"] == "todo"
+
+
+async def test_read_only_agent_hides_writes_and_denies_chat_confirmation(agent: Fixture):
+    class ReadOnly(Script):
+        async def decide(self, messages, tools):
+            declared = {item["function"]["name"] for item in tools}
+            assert declared == {"get_tasks", "get_current_datetime", "search_knowledge"}
+            return await super().decide(messages, tools)
+
+    agent.application.state.chat.agent_model = ReadOnly(
+        Decision(calls=[call("create_task", {"title": "Unconfirmed"})]), Decision("Done")
+    )
+    response = events(
+        await agent.api.post(
+            agent.path(), json=agent.payload(mode="agent", message="yes"), headers=agent.headers
+        )
+    )
+    assert "Agent permissions" in response[-1][1]["content"]
+    assert (await agent.api.get(PREFIX + "/tasks", headers=agent.headers)).json() == []
+
+
 async def test_agent_multistep_write_replay_and_private_checkpoint(agent: Fixture) -> None:
     script = Script(
         Decision(calls=[call("get_current_datetime", {}, "clock")]),

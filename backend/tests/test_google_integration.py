@@ -351,6 +351,57 @@ def calendar():
     }
 
 
+@pytest.mark.parametrize(
+    "origin,denied,expected",
+    [
+        ("http://localhost:3001", False, "http://localhost:3001"),
+        ("http://localhost:3001", True, "http://localhost:3001"),
+        ("http://localhost:3002", False, "http://localhost:3000"),
+        ("http://localhost:3001@example.com", False, "http://localhost:3000"),
+        ("https://other.example.com", False, "http://localhost:3000"),
+    ],
+)
+async def test_callback_returns_to_bound_local_frontend(google, origin, denied, expected):
+    google.settings.google_return_origin = "http://localhost:3000"
+    google.settings.cors_origins = [
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "https://other.example.com",
+    ]
+    start = await google.api.post(
+        ROOT + "/connect",
+        headers={**google.headers, "Origin": origin},
+        json={"capabilities": ["calendar_availability", "calendar_write"]},
+    )
+    params = parse_qs(urlsplit(start.json()["authorization_url"]).query)
+    assert params["redirect_uri"] == [REDIRECT]
+    result = {"error": "access_denied"} if denied else {"code": "synthetic"}
+    landed = await google.api.get(
+        ROOT + "/callback",
+        headers={"Origin": "http://localhost:3000"},
+        params={"state": params["state"][0], "return_origin": "https://evil.example", **result},
+    )
+    outcome = "google_oauth_denied" if denied else "connected"
+    assert landed.status_code == 303
+    assert landed.headers["location"] == f"{expected}/integrations?google={outcome}"
+
+
+async def test_callback_rechecks_return_origin_after_configuration_change(google):
+    google.settings.google_return_origin = "http://localhost:3000"
+    google.settings.cors_origins = ["http://localhost:3000", "http://localhost:3001"]
+    start = await google.api.post(
+        ROOT + "/connect",
+        headers={**google.headers, "Origin": "http://localhost:3001"},
+        json={"capabilities": ["calendar_read"]},
+    )
+    params = parse_qs(urlsplit(start.json()["authorization_url"]).query)
+    google.settings.cors_origins = ["http://localhost:3000"]
+    response = await google.api.get(
+        ROOT + "/callback", params={"state": params["state"][0], "code": "synthetic"}
+    )
+    assert response.headers["location"] == "http://localhost:3000/integrations?google=connected"
+
+
 async def test_pkce_browser_binding_single_use_and_ciphertext(google):
     response = await google.api.post(
         ROOT + "/connect", headers=google.headers, json={"capabilities": ["gmail_read"]}

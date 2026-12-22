@@ -11,15 +11,17 @@ export type ChatConfig = { provider: string; model: string; external: boolean; m
 export type ReadyDocument = { id: string; filename: string };
 
 export function Composer({ draft, onDraft, mode, onMode, consent, onConsent, filters, onFilter, documents, config, busy,
-  canStop, stopping, stop, retry, submit, children, sendBlocked, documentPending, documentError,
+  canStop, stopping, stop, retry, submit, children, localAction, sendBlocked, documentPending, documentError,
   reloadDocuments, unavailableFilter, clearFilters }: {
   draft: string; onDraft: (draft: string) => void; mode: ChatMode; onMode: (mode: ChatMode) => void;
   consent: boolean; onConsent: (value: boolean) => void; filters: string[]; onFilter: (id: string, checked: boolean) => void;
   documents: ReadyDocument[]; config?: ChatConfig; busy: boolean; canStop: boolean; stopping: boolean;
   stop: () => void; retry?: () => void; submit: (event: FormEvent<HTMLFormElement>) => void; children?: ReactNode;
-  sendBlocked: boolean; documentPending: boolean; documentError: boolean;
+  localAction?: "calendar" | "internal"; sendBlocked: boolean; documentPending: boolean; documentError: boolean;
   reloadDocuments: () => void; unavailableFilter: boolean; clearFilters: () => void;
 }) {
+  const needsConsent = config?.external && !localAction;
+  const blocked = busy || sendBlocked || !draft.trim() || Boolean(needsConsent && !consent);
   return <form className="chat-composer" onSubmit={submit}>
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex items-center gap-2 text-xs font-medium"><label htmlFor="mode">Mode</label>
@@ -28,7 +30,7 @@ export function Composer({ draft, onDraft, mode, onMode, consent, onConsent, fil
         </select>
       </div>
       {config?.provider === "fake" && <span className="status status-neutral">Local demo provider</span>}
-      {mode !== "general" && <details className="chat-disclosure">
+      {!localAction && mode !== "general" && <details className="chat-disclosure">
         <summary>Documents{filters.length ? ` (${filters.length})` : ""}</summary>
         <div className="chat-document-options">
           {documentPending && <p role="status">Loading ready documents…</p>}
@@ -43,12 +45,15 @@ export function Composer({ draft, onDraft, mode, onMode, consent, onConsent, fil
         </div>
       </details>}
     </div>
-    {unavailableFilter && <div className="flex flex-wrap items-center gap-2 text-xs">
+    {!localAction && unavailableFilter && <div className="flex flex-wrap items-center gap-2 text-xs">
       <p role="status">A selected document is no longer available.</p>
       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={clearFilters}>Clear document selection</Button>
     </div>}
     {children}
-    {config?.external && <label className="flex items-start gap-2 text-xs text-muted">
+    {localAction && <p role="status" className="text-xs text-muted">{localAction === "calendar"
+      ? "Review an event for Google Calendar. The draft stays local until you request approval."
+      : "DeskBuddy will run the selected action locally without sending this message to Groq."}</p>}
+    {needsConsent && <label className="flex items-start gap-2 text-xs text-muted">
       <input type="checkbox" className="mt-0.5" checked={consent} disabled={busy} onChange={(event) => onConsent(event.target.checked)} />
       <span>Send this message and relevant chat history{mode !== "general"
         ? filters.length ? ", with excerpts from selected documents," : ", with relevant excerpts from ready documents,"
@@ -62,16 +67,16 @@ export function Composer({ draft, onDraft, mode, onMode, consent, onConsent, fil
         if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
             event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         event.preventDefault();
-        if (!busy && !sendBlocked && draft.trim() && (!config?.external || consent)) event.currentTarget.form?.requestSubmit();
+        if (!blocked) event.currentTarget.form?.requestSubmit();
       }} />
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="chat-shortcut text-xs text-muted">Enter to send · Shift + Enter for a new line</p>
       <div className="ml-auto flex flex-wrap gap-2">
-        {retry && <Button type="button" size="sm" variant="outline" disabled={busy || sendBlocked || Boolean(config?.external && !consent)} onClick={retry}>Retry</Button>}
+        {!localAction && retry && <Button type="button" size="sm" variant="outline" disabled={busy || sendBlocked || Boolean(config?.external && !consent)} onClick={retry}>Retry</Button>}
         {canStop ? <Button type="button" size="sm" variant="outline" disabled={stopping} onClick={stop}>
           <Square size={14} />{stopping ? "Stopping…" : "Stop generation"}
-        </Button> : <Button size="sm" disabled={busy || sendBlocked || !draft.trim() || Boolean(config?.external && !consent)}>
-          <ArrowUp size={15} /> Send
+        </Button> : <Button size="sm" disabled={blocked}>
+          <ArrowUp size={15} /> {localAction === "calendar" ? "Review Calendar draft" : "Send"}
         </Button>}
       </div>
     </div>

@@ -11,7 +11,9 @@ export function approvedAction(form: FormData) {
   if (form.get("agent_confirmed") !== "on") throw new Error("Confirm the action before sending.");
   const value = (key: string) => String(form.get(key) ?? "").trim();
   if (tool === "create_task") {
-    return { tool, arguments: { title: value("agent_title"), priority: value("agent_priority") } };
+    const due = value("agent_due");
+    return { tool, arguments: { title: value("agent_title"), priority: value("agent_priority"),
+      ...(due ? { due_at: new Date(due).toISOString() } : {}) } };
   }
   if (tool === "update_task") {
     return { tool, arguments: { task_id: value("agent_task_id"), status: value("agent_status") } };
@@ -21,16 +23,17 @@ export function approvedAction(form: FormData) {
   } };
 }
 
-export function AgentControls({ busy }: { busy: boolean }) {
-  const [tool, setTool] = useState("");
+export function AgentControls({ busy, tool, setTool }: {
+  busy: boolean; tool: string; setTool: (value: string) => void;
+}) {
   const [confirmed, setConfirmed] = useState(false);
   const input = "ml-2 rounded border border-slate-400 p-1";
   return <fieldset disabled={busy} className="space-y-3 rounded border border-slate-400 p-3 text-sm">
     <legend>Agent permissions</legend>
-    <div className="flex flex-wrap gap-3">
+    {!tool && <div className="flex flex-wrap gap-3">
       <label><input type="checkbox" name="agent_memory" className="mr-2" />Allow relevant saved memories in this request</label>
       <Link href="/memory" className="underline">Manage memory</Link>
-    </div>
+    </div>}
     <div className="space-y-2" onChange={() => setConfirmed(false)}>
       <label>Optional action<select name="agent_tool" value={tool} className={input}
         onChange={(event) => setTool(event.target.value)}>
@@ -44,6 +47,7 @@ export function AgentControls({ busy }: { busy: boolean }) {
         <label>Priority<select className={input} name="agent_priority" defaultValue="medium">
           <option>low</option><option>medium</option><option>high</option>
         </select></label>
+        <label>Due date and time (device time)<input type="datetime-local" name="agent_due" className={input} /></label>
       </div>}
       {tool === "update_task" && <div className="flex flex-wrap gap-2">
         <label>Task ID<input className={input} name="agent_task_id" required
@@ -62,7 +66,7 @@ export function AgentControls({ busy }: { busy: boolean }) {
     </div>
     {tool && <label className="block"><input name="agent_confirmed" type="checkbox" className="mr-2"
       checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-      Confirm this exact action for the next message.
+      Confirm this exact action for the next message. Only the fields above will be used.
     </label>}
   </fieldset>;
 }

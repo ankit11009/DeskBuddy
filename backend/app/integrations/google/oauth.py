@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
 from email_validator import EmailNotValidError, validate_email
@@ -31,7 +31,26 @@ class OAuth:
     def __init__(self, credentials: Credentials) -> None:
         self.credentials = credentials
 
-    async def start(self, user: UUID, scopes: list[Capability], request_id: str) -> tuple[str, str]:
+    def return_origin(self, origin: str | None) -> str:
+        settings = self.credentials.settings
+        default = settings.google_return_origin
+        # Only local development can switch ports. Never redirect to a callback parameter.
+        if not origin or origin not in settings.cors_origins:
+            return default
+        base = urlsplit(default)
+        if base.scheme != "http" or base.hostname not in ("localhost", "127.0.0.1"):
+            return default
+        try:
+            port = urlsplit(origin).port
+        except ValueError:
+            return default
+        if port and origin == f"http://{base.hostname}:{port}":
+            return origin
+        return default
+
+    async def start(
+        self, user: UUID, scopes: list[Capability], request_id: str, origin: str | None = None
+    ) -> tuple[str, str]:
         store = self.credentials
         if not store.settings.google_integration_enabled:
             raise ChatError("google_not_configured")
@@ -57,7 +76,9 @@ class OAuth:
                     state_hash=hashed,
                     browser_hash=digest(browser),
                     user_id=user,
-                    sealed_verifier=store.vault.seal({"verifier": verifier}, hashed),
+                    sealed_verifier=store.vault.seal(
+                        {"verifier": verifier, "return_origin": self.return_origin(origin)}, hashed
+                    ),
                     redirect_uri=store.settings.google_redirect_uri,
                     integration_id=existing.id if existing else None,
                     epoch=existing.epoch if existing else None,
@@ -94,7 +115,7 @@ class OAuth:
         code: str | None,
         denied: bool,
         request_id: str,
-    ) -> None:
+    ) -> tuple[str, str]:
         store = self.credentials
         if not store.settings.google_integration_enabled:
             raise ChatError("google_not_configured")
@@ -119,18 +140,29 @@ class OAuth:
             ):
                 raise ChatError("google_oauth_state_invalid", 400)
             await db.delete(item)
+        packet = store.vault.open(item.sealed_verifier, hashed)
+        origin = self.return_origin(packet.get("return_origin"))
+        try:
+            await self.complete(item, packet["verifier"], code, denied, request_id)
+        except ChatError as exc:
+            return origin, exc.code
+        return origin, "connected"
+
+    async def complete(
+        self, item: OAuthState, verifier: str, code: str | None, denied: bool, request_id: str
+    ) -> None:
+        store = self.credentials
         if denied or not code:
             async with store.sessions.begin() as db:
                 record(db, item.user_id, "google_oauth_denied", request_id=request_id)
             raise ChatError("google_oauth_denied" if denied else "google_oauth_code_missing", 400)
-        verifier = store.vault.open(item.sealed_verifier, hashed)["verifier"]
         tokens = await store.http.request(
             "POST",
             TOKEN_URL,
             form={
                 "grant_type": "authorization_code",
                 "code": code,
-                "redirect_uri": redirect_uri,
+                "redirect_uri": item.redirect_uri,
                 "client_id": store.settings.google_client_id,
                 "client_secret": store.secret(),
                 "code_verifier": str(verifier),

@@ -101,12 +101,18 @@ async def admit(
     if (recent or 0) >= settings.chat_requests_per_minute:
         raise ChatError("chat_rate_limit", 429)
 
+    local_messages = select(ChatRun.user_message_id).where(
+        ChatRun.conversation_id == conversation_id,
+        ChatRun.user_id == user_id,
+        ChatRun.provider == "agent_local",
+    )
     rows = await db.scalars(
         select(Message)
         .where(
             Message.conversation_id == conversation_id,
             Message.role.in_(["user", "assistant"]),
             Message.chat_mode.is_distinct_from("google"),
+            Message.id.not_in(local_messages),
         )
         .order_by(Message.created_at.desc(), Message.id.desc())
         .limit(settings.chat_history_limit)
@@ -121,6 +127,7 @@ async def admit(
     allow_automatic_memory = (
         data.mode == "agent"
         and not data.google
+        and not data.action_only
         and bool(
             await db.scalar(
                 select(UserPreference.user_id).where(
@@ -132,6 +139,7 @@ async def admit(
         )
     )
     mode = "google" if data.google else data.mode
+    local_provider = "google_local" if data.google else "agent_local" if data.action_only else None
     message = Message(
         id=uuid4(),
         conversation_id=conversation_id,
@@ -149,8 +157,8 @@ async def admit(
         request_id=request_id,
         status="pending",
         mode=mode,
-        provider="google_local" if data.google else provider.name,
-        model="" if data.google else provider.model,
+        provider=local_provider or provider.name,
+        model="" if local_provider else provider.model,
         strategy=(
             ("rerank" if settings.rag_rerank_enabled else "hybrid")
             if data.mode == "knowledge"

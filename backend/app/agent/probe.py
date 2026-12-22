@@ -29,7 +29,11 @@ async def main() -> None:
         )
     try:
         async with asyncio.timeout(settings.llm_timeout_seconds):
-            model = await provider.client.models.retrieve(provider.model)
+            # Namespaced model IDs can return 404 when used as a single URL path segment.
+            catalog = await provider.client.models.list()
+            model = next((entry for entry in catalog.data if entry.id == provider.model), None)
+            if model is None:
+                raise SystemExit("The configured Groq model is unavailable.")
             if getattr(model, "active", True) is False:
                 raise SystemExit("The configured Groq model is inactive.")
             result = await GroqToolModel(provider).decide(

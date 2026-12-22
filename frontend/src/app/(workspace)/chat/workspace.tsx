@@ -16,6 +16,8 @@ import { ApiError, authFetch, authRequest, sessionEpoch } from "@/lib/api";
 import { isEventStream, readEvents } from "@/lib/sse";
 import { type Citation, type Message, MessageCard } from "./message";
 import { AgentControls, approvedAction } from "./agent-controls";
+import { calendarDraft } from "@/features/chat/calendar-draft";
+import { CalendarReview } from "./calendar-review";
 import { GoogleControls, type GoogleInput } from "./google-controls";
 import { ApprovalCards } from "../approvals/cards";
 
@@ -66,10 +68,23 @@ const errors: Record<string, string> = {
   run_interrupted: "The connection ended before generation finished.",
   run_status_unconfirmed: "The final status could not be confirmed. Check the saved conversation.",
   chat_capacity: "The chat service is busy. Try again shortly.",
+  provider_model_unavailable: "Groq could not find the configured model. Check the server’s model setting.",
+  provider_unavailable: "Groq is unavailable. Try again shortly.",
+  provider_incomplete: "The model stopped before completing its answer. Try a shorter request.",
   provider_model_unsupported: "This model uses features that are unavailable in chat.",
   provider_configuration_unsafe: "The provider configuration could not be used.",
   agent_checkpoint_unavailable: "Agent checkpoints are unavailable. Ask the administrator to run checkpoint setup.",
   agent_tool_limit: "The agent reached its tool call limit.",
+  agent_context_budget: "The agent ran out of context. Try a shorter request or a new conversation.",
+  agent_model_or_tool_request_unsupported: "The model could not handle this tool request. Try a simpler question or a direct action.",
+  google_writes_disabled: "The server has disabled Google changes. Ask the administrator to enable approved writes.",
+  google_scope_missing: "Grant the required Google permissions in Integrations and try again.",
+  google_reconnect_required: "Reconnect the Google account in Integrations.",
+  google_permission_denied: "Google denied access. Check your granted permissions and whether the Calendar API is enabled.",
+  google_timeout: "Google timed out. Check Approvals before requesting another action.",
+  calendar_timezone_ambiguous: "This time is ambiguous or unavailable. Use Google tools with explicit UTC offsets.",
+  calendar_availability_unavailable: "Could not check the calendar. Review availability access in Integrations.",
+  calendar_range_invalid: "Choose a shorter event or calendar range.",
   agent_model_limit: "The agent reached its model call limit.",
   agent_step_limit: "The agent reached its step limit.",
   agent_recursion_limit: "The agent reached its graph limit.",
@@ -110,11 +125,17 @@ export default function ChatWorkspace() {
   const [desktopContext, setDesktopContext] = useState(true);
   const [loadRevision, setLoadRevision] = useState(0);
   const [draft, setDraft] = useState("");
+  const [askInstead, setAskInstead] = useState(false);
   function updateDraft(value: string) {
+    setAskInstead(false);
     setDraft(value);
     if (conversationId) drafts.set(conversationId, value);
   }
   const [mode, setMode] = useState<ChatMode>("general");
+  const [tool, setTool] = useState("");
+  const [reviewCalendar, setReviewCalendar] = useState(false);
+  const calendar = mode === "knowledge" || askInstead ? undefined : calendarDraft(draft);
+  const localAction = calendar ? "calendar" : mode === "agent" && tool ? "internal" : undefined;
   const [progress, setProgress] = useState<ToolProgress[]>([]);
   const [agentRevision, setAgentRevision] = useState(0);
   const [recovery, setRecovery] = useState<string>();
@@ -213,6 +234,9 @@ export default function ChatWorkspace() {
     historyRequest.current?.abort();
     scrollOnStream.current = true;
     setConversationId(id);
+    setTool("");
+    setAskInstead(false);
+    setReviewCalendar(false);
     setDraft(drafts.get(id) ?? "");
     setConversationDrawer(false);
     setNotice("");
@@ -248,8 +272,8 @@ export default function ChatWorkspace() {
   }, [requestedConversation, choose, conversations, loadedConfig, busy]);
 
   useEffect(() => {
-    if (pending && scrollOnStream.current) lastMessage.current?.scrollIntoView({ block: "nearest" });
-  }, [pending, provisional]);
+    if (scrollOnStream.current) lastMessage.current?.scrollIntoView({ block: "nearest" });
+  }, [pending, provisional, notice, error, messages.length]);
 
   function refreshHistory() {
     historyRequest.current?.abort();
@@ -315,10 +339,10 @@ export default function ChatWorkspace() {
     }
   }
 
-  async function send(submission: Submission) {
+  async function send(submission: Submission, fromCalendarDraft = false) {
     if (lock.current || historyLoading || !conversationId) return;
     const requestEpoch = sessionEpoch();
-    if (config?.external && !submission.google && !submission.consent_to_external_provider) {
+    if (config?.external && !submission.google && !submission.agent_action && !submission.consent_to_external_provider) {
       setError(explain("external_consent_required"));
       return;
     }
@@ -349,7 +373,7 @@ export default function ChatWorkspace() {
     let citations: Citation[] = [];
     try {
       const response = await authFetch(`/conversations/${conversationId}/chat`, {
-        method: "POST", body: JSON.stringify(submission),
+        method: "POST", body: JSON.stringify({ ...submission, action_only: Boolean(submission.agent_action) }),
         signal: AbortSignal.any([controller.signal, headerDeadline.signal]),
       });
       clearTimeout(headerTimer);
@@ -432,6 +456,7 @@ export default function ChatWorkspace() {
         }
         if (name === "approval_required") {
           terminal = true;
+          if (fromCalendarDraft) updateDraft("");
           setNotice("Review the proposed Google action.");
           setReviewAvailable(true);
           invalidate(client, "approvals");
@@ -509,7 +534,10 @@ export default function ChatWorkspace() {
         if (!committedFromStream) refreshHistory();
       }
       if (config?.external) setConsent(false);
-      if (submission.mode === "agent") setAgentRevision((revision) => revision + 1);
+      if (submission.mode === "agent") {
+        setTool("");
+        setAgentRevision((revision) => revision + 1);
+      }
       setPending("");
       setProvisional("");
       setCanStop(false);
@@ -523,15 +551,19 @@ export default function ChatWorkspace() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft.trim() || unavailableFilter) return;
+    if (!draft.trim() || lock.current || (!localAction && unavailableFilter)) return;
+    if (calendar) {
+      setReviewCalendar(true);
+      return;
+    }
     const form = new FormData(event.currentTarget);
     let action: ReturnType<typeof approvedAction>;
     try { action = mode === "agent" ? approvedAction(form) : undefined; }
     catch { setError("Confirm the exact action before sending."); return; }
     void send({
       client_request_id: crypto.randomUUID(), message: draft.trim(), mode,
-      document_ids: mode !== "general" ? filters : [], consent_to_external_provider: consent,
-      agent_action: action, use_memory: mode === "agent" && form.get("agent_memory") === "on",
+      document_ids: mode !== "general" && !action ? filters : [], consent_to_external_provider: !action && consent,
+      agent_action: action, use_memory: !action && mode === "agent" && form.get("agent_memory") === "on",
     });
   }
 
@@ -601,7 +633,11 @@ export default function ChatWorkspace() {
     setTitle("");
     if (autoNew) router.replace("/chat");
   };
-  const approvalChanged = () => refreshHistory();
+  const approvalChanged = () => {
+    setReviewAvailable(false);
+    setNotice("");
+    refreshHistory();
+  };
   const openApprovals = () => {
     if (compactContext) setContextOpen(true);
     else setDesktopContext(true);
@@ -677,12 +713,6 @@ export default function ChatWorkspace() {
         scrollOnStream.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 100;
       }}>
         <div className="chat-messages">
-          {error && <Problem>{error}</Problem>}
-          {notice && <div className="chat-notice flex flex-wrap items-center justify-between gap-2">
-            <p role="status">{notice}</p>
-            {reviewAvailable && <Button variant="outline" size="sm" onClick={openApprovals}>Open approvals</Button>}
-          </div>}
-          {recovery && <Button variant="outline" size="sm" disabled={busy} onClick={recover}>Recover committed action</Button>}
           {historyLoading && !messages.length && <Loading label="Loading messages" rows={2} />}
           {historyError && <Problem retry={refreshHistory}>Could not load conversation history.</Problem>}
           {moreHistory && <div className="text-center"><Button variant="outline" size="sm" onClick={loadOlder}
@@ -697,25 +727,40 @@ export default function ChatWorkspace() {
             <p className="mb-1 text-xs font-semibold" role="status">Generating · provisional</p>
             <p className="whitespace-pre-wrap">{provisional || "Waiting for a response…"}</p>
           </article>}
+          {error && <Problem>{error}</Problem>}
+          {notice && <div className="chat-notice flex flex-wrap items-center justify-between gap-2">
+            <p role="status">{notice}</p>
+            {reviewAvailable && <Button variant="outline" size="sm" onClick={openApprovals}>Open approvals</Button>}
+          </div>}
+          {recovery && <Button variant="outline" size="sm" disabled={busy} onClick={recover}>Recover committed action</Button>}
           <div ref={lastMessage} />
         </div>
       </div>
       {selected && <div className="chat-composer-area"><Composer draft={draft} onDraft={updateDraft} mode={mode}
-        onMode={(value) => { setMode(value); setConsent(false); }} consent={consent} onConsent={setConsent}
+        localAction={localAction} onMode={(value) => { setMode(value); setTool(""); setConsent(false); setAskInstead(false); }} consent={consent} onConsent={setConsent}
         documents={documents} filters={filters} onFilter={(id, checked) => setFilters((ids) => checked ? [...ids, id] : ids.filter((item) => item !== id))}
         config={config} busy={busy || loadingOlder} canStop={canStop} stopping={stopping} stop={() => void stop()} submit={submit}
-        sendBlocked={historyLoading || unavailableFilter}
+        sendBlocked={historyLoading || (!localAction && unavailableFilter)}
         documentPending={ready.isPending} documentError={ready.isError} reloadDocuments={() => void ready.refetch()}
         unavailableFilter={unavailableFilter} clearFilters={() => { setFilters([]); setConsent(false); }}
         retry={retry && retry.submission.message === draft.trim() && retry.submission.mode === mode ? () => void send({ ...retry.submission, consent_to_external_provider: consent,
           client_request_id: retry.fresh ? crypto.randomUUID() : retry.submission.client_request_id }) : undefined}>
-        {mode === "agent" && <AgentControls key={`${conversationId}-${agentRevision}`} busy={busy} />}
+        {calendar && <button type="button" disabled={busy} className="sub-link justify-self-start text-xs"
+          onClick={() => { setAskInstead(true); setTool(""); setConsent(false); }}>Ask in chat instead</button>}
+        {mode === "agent" && !calendar && <AgentControls key={`${conversationId}-${agentRevision}`} busy={busy}
+          tool={tool} setTool={(value) => { setTool(value); setConsent(false); }} />}
       </Composer></div>}
     </section>
     {!compactContext && desktopContext && <aside className="chat-context">
       <div className="chat-panel-heading"><h2>Context &amp; actions</h2></div>
       {actionsPanel}
     </aside>}
+    {reviewCalendar && calendar && <CalendarReview draft={calendar} close={() => setReviewCalendar(false)}
+      request={(google) => {
+        setReviewCalendar(false);
+        void send({ client_request_id: crypto.randomUUID(), mode: "agent", message: draft.trim(),
+          document_ids: [], consent_to_external_provider: false, google }, true);
+      }} />}
     <Dialog open={conversationDrawer} onOpenChange={setConversationDrawer} title="Conversations" side="left">
       <Button className="mb-2" size="sm" onClick={newConversation} disabled={busy}><Plus size={15} /> New conversation</Button>
       {conversationList}

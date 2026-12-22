@@ -10,6 +10,29 @@ from app.llm.provider import GroqProvider
 from app.rag.errors import ChatError
 
 
+async def test_agent_probe_accepts_namespaced_model_from_catalog(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.agent import probe
+    from app.agent.model import Call, Decision
+
+    model = "example/model"
+    catalog = SimpleNamespace(data=[SimpleNamespace(id=model, active=True)])
+    client = SimpleNamespace(models=SimpleNamespace(list=AsyncMock(return_value=catalog)))
+    provider = SimpleNamespace(client=client, model=model, close=AsyncMock())
+    monkeypatch.setattr(probe, "GroqProvider", lambda _: provider)
+    decide = AsyncMock(return_value=Decision(calls=[Call("probe", "get_current_datetime", "{}")]))
+    monkeypatch.setattr(probe.GroqToolModel, "decide", decide)
+    await probe.main()
+    decide.assert_awaited_once()
+    provider.close.assert_awaited_once()
+    catalog.data.clear()
+    with pytest.raises(SystemExit, match="unavailable"):
+        await probe.main()
+    decide.assert_awaited_once()
+
+
 async def test_groq_sdk_stream_contract_and_reported_usage() -> None:
     def respond(request):
         payload = json.loads(request.content)

@@ -18,11 +18,16 @@ class ChatInput(BaseModel):
     document_ids: list[UUID] = Field(default_factory=list, max_length=30)
     consent_to_external_provider: StrictBool = False
     agent_action: ApprovedAction | None = None
+    action_only: StrictBool = False
     use_memory: StrictBool = False
     google: GoogleRequest | None = None
 
     @model_validator(mode="after")
     def check_memory_action(self) -> "ChatInput":
+        if self.action_only and (
+            self.mode != "agent" or not self.agent_action or self.use_memory or self.document_ids
+        ):
+            raise ValueError("An action-only request requires a single confirmed Agent action")
         if self.google and (
             self.mode != "agent" or self.agent_action or self.use_memory or self.document_ids
         ):

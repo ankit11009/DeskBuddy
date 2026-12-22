@@ -108,7 +108,12 @@ async def chat(
         raise ChatError("filters_require_knowledge", 422)
     if data.mode != "agent" and (data.agent_action is not None or data.use_memory):
         raise ChatError("agent_mode_required", 422)
-    if service.provider.external and not data.google and not data.consent_to_external_provider:
+    if (
+        service.provider.external
+        and not data.google
+        and not data.action_only
+        and not data.consent_to_external_provider
+    ):
         raise ChatError("external_consent_required", 403)
     slot = service.acquire_slot()
     try:

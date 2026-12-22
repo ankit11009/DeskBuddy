@@ -119,3 +119,11 @@ Temporarily supersedes ADR 028. Registration creates an account immediately, and
 ## ADR 030 — Adopt the DeskBuddy name and preserve persisted identifiers
 
 Use DeskBuddy for the product, assistant, verification emails, API title, and package names. The existing PostgreSQL database and checkpoint schema retain their identifiers so DeskBuddy can read saved data. Keep the existing browser coordination keys and OAuth cookie names so tabs and active OAuth callbacks continue to work across the upgrade. Retain the prefixes used to verify saved email codes and memory fingerprints, and the Google action markers that identify already-dispatched operations. Compose accepts `DESKBUDDY_CONTAINER_DATABASE_URL` and honors the previous override as a fallback.
+
+## ADR 031 — Route reviewed actions locally and bind the development OAuth return port
+
+The chat composer sends confirmed DeskBuddy forms as `action_only` requests. LangGraph submits the validated action to the existing registry and finalizes its receipt without asking a model to reconstruct the arguments. The server excludes these requests from subsequent provider history and automatic memory extraction. Model-assisted requests can still propose an explicitly permitted tool and must pass the existing argument comparison.
+
+For a Calendar scheduling request, the browser suggests editable fields from the current draft. The user must request a proposal for the connected account and then approve the saved event. This keeps Calendar data on the existing Google workflow and avoids creating a DeskBuddy task by mistake.
+
+OAuth stores the initiating frontend origin alongside the encrypted verifier. The API accepts an alternate port only for an explicitly allowed HTTP loopback origin with the same hostname as the configured local frontend. It rechecks that origin after validating browser and state. Hosted deployments, older state records and invalid callbacks use the configured return origin. The Google redirect URI stays fixed.
